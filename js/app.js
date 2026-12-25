@@ -13,7 +13,9 @@ const state = {
   daysFrame: null,
   candleBlown: false,
   audioPlaying: false,
-  audioSourceContext: null,
+  userPausedAudio: false,
+  pausedForYoutube: false,
+  autoplayUnlockBound: false,
 };
 
 const prefersReducedMotion = () =>
@@ -267,8 +269,11 @@ function startPlaylistVideo(ytId) {
   const stage = document.getElementById("playlist-stage");
   if (!slot || !ytId) return;
 
-  /* Stop direct MP3 audio so two versions of the song never overlap */
-  stopSongAudio(false);
+  /* Pause background MP3 so YouTube video and MP3 never overlap */
+  if (state.audioPlaying) {
+    state.pausedForYoutube = true;
+    pauseSongAudio(false);
+  }
 
   slot.innerHTML = "";
   const iframe = document.createElement("iframe");
@@ -289,11 +294,17 @@ function stopPlaylistVideo() {
   if (slot && slot.querySelector("iframe")) {
     renderPlaylistCover();
   }
+  /* Resume background MP3 if it was playing before YouTube started */
+  if (state.pausedForYoutube && !state.userPausedAudio) {
+    state.pausedForYoutube = false;
+    startSongAudio(false);
+  }
 }
 
 /* --------------------------------------------------------------------------
-   3. REAL MP3 AUDIO PLAYER — About You (The 1975) from assets/lagu/about-you.mp3
-   Shared cleanly between Moment vinyl button and Playlist MP3 button
+   3. CONTINUOUS BACKGROUND MP3 PLAYER — About You (The 1975)
+   Auto-starts immediately on open (with seamless first-tap unlock on mobile
+   browsers that restrict unmuted autoplay) and stays synced across all screens
    -------------------------------------------------------------------------- */
 function formatAudioTime(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return "";
@@ -306,6 +317,7 @@ function getAudioElement() {
   const audio = document.getElementById("bg-audio");
   if (audio && CONFIG.lagu && !audio.dataset.srcBound) {
     audio.src = CONFIG.lagu;
+    audio.loop = true;
     audio.dataset.srcBound = "1";
   }
   return audio;
@@ -314,7 +326,6 @@ function getAudioElement() {
 function syncAudioUI(errorText) {
   const audio = document.getElementById("bg-audio");
   const playing = state.audioPlaying;
-  const ctx = state.audioSourceContext;
 
   const timeStr =
     audio && Number.isFinite(audio.duration) && audio.duration > 0
@@ -323,23 +334,33 @@ function syncAudioUI(errorText) {
         ? formatAudioTime(audio.currentTime)
         : "";
 
-  /* Sync Moment button */
+  /* Sync Floating Global Button */
+  const floatBtn = document.getElementById("floating-music-btn");
+  const floatState = document.getElementById("floating-music-state");
+  if (floatBtn) {
+    floatBtn.classList.toggle("is-playing", playing);
+    floatBtn.setAttribute("aria-pressed", String(playing));
+  }
+  if (floatState) {
+    floatState.textContent = playing ? "Jeda" : "Putar";
+  }
+
+  /* Sync Moment vinyl button */
   const momentBtn = document.getElementById("moment-music-btn");
   const momentLabel = document.getElementById("moment-music-label");
   const momentTime = document.getElementById("moment-music-time");
-  const momentActive = playing && ctx === "moment";
 
   if (momentBtn) {
-    momentBtn.classList.toggle("is-playing", momentActive);
-    momentBtn.setAttribute("aria-pressed", String(momentActive));
+    momentBtn.classList.toggle("is-playing", playing);
+    momentBtn.setAttribute("aria-pressed", String(playing));
   }
   if (momentLabel) {
-    momentLabel.textContent = momentActive ? CONFIG.moment.tombolLaguAktif : CONFIG.moment.tombolLagu;
+    momentLabel.textContent = playing ? CONFIG.moment.tombolLaguAktif : CONFIG.moment.tombolLagu;
   }
   if (momentTime) {
-    if (errorText && ctx === "moment") {
+    if (errorText) {
       momentTime.textContent = errorText;
-    } else if (momentActive && timeStr) {
+    } else if (playing && timeStr) {
       momentTime.textContent = timeStr;
     } else {
       momentTime.textContent = CONFIG.playlist.judulLagu;
@@ -351,65 +372,56 @@ function syncAudioUI(errorText) {
   const playlistLabel = document.getElementById("playlist-audio-label");
   const playlistTime = document.getElementById("playlist-audio-time");
   const playlistStage = document.getElementById("playlist-stage");
-  const playlistActive = playing && ctx === "playlist";
 
   if (playlistBtn) {
-    playlistBtn.classList.toggle("is-playing", playlistActive);
-    playlistBtn.setAttribute("aria-pressed", String(playlistActive));
+    playlistBtn.classList.toggle("is-playing", playing);
+    playlistBtn.setAttribute("aria-pressed", String(playing));
   }
   if (playlistLabel) {
-    playlistLabel.textContent = playlistActive
+    playlistLabel.textContent = playing
       ? CONFIG.playlist.tombolAudioJeda
       : CONFIG.playlist.tombolAudioPutar;
   }
   if (playlistTime) {
-    if (errorText && ctx === "playlist") {
+    if (errorText) {
       playlistTime.textContent = errorText;
     } else {
-      playlistTime.textContent = playlistActive ? timeStr : "";
+      playlistTime.textContent = playing ? timeStr : "";
     }
   }
   if (playlistStage) {
     const hasIframe = Boolean(document.querySelector("#video-slot iframe"));
-    playlistStage.classList.toggle("is-playing", playlistActive || hasIframe);
+    playlistStage.classList.toggle("is-playing", playing || hasIframe);
   }
 }
 
-function toggleSongAudio(sourceContext, triggerBtn) {
+function startSongAudio(isAutoAttempt = false) {
   const audio = getAudioElement();
   if (!audio) return;
 
-  /* Pause if already playing in this same context */
-  if (state.audioPlaying && state.audioSourceContext === sourceContext) {
-    audio.pause();
-    state.audioPlaying = false;
+  if (!audio.paused && !audio.ended) {
+    state.audioPlaying = true;
     syncAudioUI();
     return;
   }
-
-  /* If starting MP3 inside Playlist, stop YouTube iframe first */
-  if (sourceContext === "playlist") {
-    stopPlaylistVideo();
-  }
-
-  /* Switching screen context starts freshly from the beginning */
-  if (state.audioSourceContext && state.audioSourceContext !== sourceContext) {
-    audio.currentTime = 0;
-  }
-
-  state.audioSourceContext = sourceContext;
-  if (triggerBtn) burst(triggerBtn);
 
   const playPromise = audio.play();
   if (playPromise && typeof playPromise.then === "function") {
     playPromise
       .then(() => {
         state.audioPlaying = true;
+        state.userPausedAudio = false;
+        removeAutoplayUnlockListeners();
         syncAudioUI();
       })
       .catch(() => {
         state.audioPlaying = false;
-        syncAudioUI(CONFIG.moment.laguError);
+        if (isAutoAttempt) {
+          bindAutoplayUnlockListeners();
+          syncAudioUI();
+        } else {
+          syncAudioUI(CONFIG.moment.laguError);
+        }
       });
   } else {
     state.audioPlaying = !audio.paused;
@@ -417,21 +429,70 @@ function toggleSongAudio(sourceContext, triggerBtn) {
   }
 }
 
-function stopSongAudio(resetTime = true) {
+function pauseSongAudio(isUserAction = true) {
   const audio = document.getElementById("bg-audio");
   if (audio) {
     audio.pause();
-    if (resetTime) {
-      try {
-        audio.currentTime = 0;
-      } catch (_) {
-        /* Ignore if metadata not loaded yet */
-      }
-    }
   }
   state.audioPlaying = false;
-  state.audioSourceContext = null;
+  if (isUserAction) {
+    state.userPausedAudio = true;
+    state.pausedForYoutube = false;
+    removeAutoplayUnlockListeners();
+  }
   syncAudioUI();
+}
+
+function toggleSongAudio(sourceContext, triggerBtn) {
+  if (state.audioPlaying) {
+    pauseSongAudio(true);
+    return;
+  }
+
+  /* If starting MP3 while YouTube iframe is open, stop YouTube first */
+  if (document.querySelector("#video-slot iframe")) {
+    state.pausedForYoutube = false;
+    stopPlaylistVideo();
+  }
+
+  state.userPausedAudio = false;
+  if (triggerBtn) burst(triggerBtn);
+  startSongAudio(false);
+}
+
+function handleFirstGestureUnlock(event) {
+  if (state.userPausedAudio || state.audioPlaying) {
+    removeAutoplayUnlockListeners();
+    return;
+  }
+  /* Let dedicated music buttons handle their own click without double-toggling */
+  if (
+    event &&
+    event.target &&
+    typeof event.target.closest === "function" &&
+    event.target.closest("#floating-music-btn, #moment-music-btn, #playlist-audio-btn")
+  ) {
+    return;
+  }
+  startSongAudio(true);
+}
+
+function bindAutoplayUnlockListeners() {
+  if (state.autoplayUnlockBound) return;
+  state.autoplayUnlockBound = true;
+  document.addEventListener("pointerdown", handleFirstGestureUnlock, { capture: true, passive: true });
+  document.addEventListener("touchstart", handleFirstGestureUnlock, { capture: true, passive: true });
+  document.addEventListener("click", handleFirstGestureUnlock, { capture: true, passive: true });
+  document.addEventListener("keydown", handleFirstGestureUnlock, { capture: true });
+}
+
+function removeAutoplayUnlockListeners() {
+  if (!state.autoplayUnlockBound) return;
+  state.autoplayUnlockBound = false;
+  document.removeEventListener("pointerdown", handleFirstGestureUnlock, { capture: true });
+  document.removeEventListener("touchstart", handleFirstGestureUnlock, { capture: true });
+  document.removeEventListener("click", handleFirstGestureUnlock, { capture: true });
+  document.removeEventListener("keydown", handleFirstGestureUnlock, { capture: true });
 }
 
 /* --------------------------------------------------------------------------
@@ -473,14 +534,13 @@ function showScreen(id) {
   const prevId = state.currentScreen;
   const prevSection = document.getElementById(prevId);
 
-  /* Stop video & audio immediately when leaving playlist (per 03_BLUEPRINT.md) */
+  /* Stop YouTube video immediately when leaving playlist (per 03_BLUEPRINT.md);
+     background MP3 keeps playing smoothly across screens */
   if (prevId === "playlist" && id !== "playlist") {
-    stopSongAudio(true);
     stopPlaylistVideo();
   }
   /* Cleanup timers & ambient effects from previous screen */
   if (prevId === "moment" && id !== "moment") {
-    stopSongAudio(true);
     clearRosePetals();
     if (state.letterTimer) {
       window.clearInterval(state.letterTimer);
@@ -854,7 +914,16 @@ function bindEvents() {
     });
   }
 
-  /* Layar 5: Play real About You MP3 on Moment vinyl button */
+  /* Global floating music toggle button */
+  const floatingMusicBtn = document.getElementById("floating-music-btn");
+  if (floatingMusicBtn) {
+    floatingMusicBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleSongAudio("global", floatingMusicBtn);
+    });
+  }
+
+  /* Layar 5: Play/pause About You MP3 on Moment vinyl button */
   const momentMusicBtn = document.getElementById("moment-music-btn");
   if (momentMusicBtn) {
     momentMusicBtn.addEventListener("click", () => toggleSongAudio("moment", momentMusicBtn));
@@ -869,15 +938,19 @@ function bindEvents() {
   /* Audio element lifecycle events */
   const audio = getAudioElement();
   if (audio) {
+    audio.addEventListener("play", () => {
+      state.audioPlaying = true;
+      removeAutoplayUnlockListeners();
+      syncAudioUI();
+    });
+    audio.addEventListener("pause", () => {
+      state.audioPlaying = false;
+      syncAudioUI();
+    });
     audio.addEventListener("timeupdate", () => {
       if (state.audioPlaying) syncAudioUI();
     });
     audio.addEventListener("loadedmetadata", () => {
-      if (state.audioPlaying) syncAudioUI();
-    });
-    audio.addEventListener("ended", () => {
-      state.audioPlaying = false;
-      audio.currentTime = 0;
       syncAudioUI();
     });
     audio.addEventListener("error", () => {
@@ -905,4 +978,6 @@ document.addEventListener("DOMContentLoaded", () => {
   hydrateFromConfig();
   bindEvents();
   renderPlaylistCover();
+  /* Immediately attempt autoplay as soon as website opens */
+  startSongAudio(true);
 });

@@ -39,8 +39,27 @@
   <!-- Burst particle overlay -->
   <div class="burst-layer" id="burst-layer" aria-hidden="true"></div>
 
-  <!-- Shared HTML5 audio element for About You (The 1975) -->
-  <audio id="bg-audio" preload="metadata"></audio>
+  <!-- Shared HTML5 audio element for About You (The 1975) — autoplay + continuous loop -->
+  <audio id="bg-audio" src="assets/lagu/about-you.mp3" autoplay loop playsinline preload="auto"></audio>
+
+  <!-- Subtle floating music toggle (synced across all screens) -->
+  <button
+    type="button"
+    id="floating-music-btn"
+    class="floating-music-btn"
+    aria-pressed="false"
+    aria-label="Putar atau jeda lagu About You"
+  >
+    <span class="floating-music-disc" aria-hidden="true">
+      <svg viewBox="0 0 36 36" class="floating-music-svg">
+        <circle cx="18" cy="18" r="16" fill="#2a0f45" stroke="#c9a7f5" stroke-width="1.4" />
+        <circle cx="18" cy="18" r="11" fill="none" stroke="#c9a7f5" stroke-opacity="0.3" stroke-width="0.9" />
+        <circle cx="18" cy="18" r="6" fill="#ff7eb6" />
+        <circle cx="18" cy="18" r="2" fill="#2a0f45" />
+      </svg>
+    </span>
+    <span class="floating-music-state" id="floating-music-state">Musik</span>
+  </button>
 
   <main class="app-shell" id="app">
     <!-- =========================================================
